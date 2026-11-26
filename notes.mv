@@ -7,7 +7,7 @@
 #
 #  https://www.scotsscripts.com
 #
-#  https://github.com/ (repository link goes here)
+#  https://github.com/scotsscripts/scots-notes
 #
 #  v2.08 2026-11-26: front door key file moved into a key folder inside the notes data directory.
 #  v2.07 2026-11-26: front door password stored as a PBKDF2 hash file, set on first visit; no password in the source.
