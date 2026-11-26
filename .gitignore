@@ -1,0 +1,9 @@
+# compiled Miva Script
+*.mvc
+
+# local working copy used for the Claude sidebar
+*.mv.txt
+
+# never commit notes
+notes2027/
+*.b64

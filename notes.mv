@@ -1,0 +1,741 @@
+<MIVA STANDARDOUTPUTLEVEL = "">
+
+<MvCOMMENT>
+#
+#  notes.mv - Scots Notes
+#  Copyright (c) 2026 Scot Ranney, Scots Scripts. MIT License, see LICENSE.
+#
+#  https://www.scotsscripts.com
+#
+#  https://github.com/ (repository link goes here)
+#
+#  v2.08 2026-11-26: front door key file moved into a key folder inside the notes data directory.
+#  v2.07 2026-11-26: front door password stored as a PBKDF2 hash file, set on first visit; no password in the source.
+#  v2.06 2026-11-26: optional page password (g.main_password) with an expiring session token.
+#  v2.05 2026-11-26: data directory set in one place (g.notes_data_dir), save button moved, delete placeholder removed.
+#  v2.04 2026-11-26: SRI integrity hashes on every CDN file.
+#  v2.03 2026-11-26: Font Awesome kit replaced with Bootstrap Icons (CDN, no account).
+#  v2.02 2026-11-26: CodeMirror 5 editor on note textareas (data-codemirror="<height>").
+#  v2.01 2026-11-26: Blowfish replaced with AES-256-CBC + HMAC-SHA256 (encrypt then MAC).
+#  Per-note key of any length, stretched with PBKDF2-SHA256 and a random salt.
+#  Encrypted file format (one line):
+#      v1:iterations:base64(salt):base64(iv):base64(ciphertext):hex(hmac)
+#  Old Blowfish .b64 notes are not readable by this version.
+#
+</MvCOMMENT>
+
+
+<MvCOMMENT>
+#
+#  set your data directory for note storage
+#
+</MvCOMMENT>
+
+<MvComment> always assigned here, so a notes_data_dir value in the URL or a form post can never override it </MvComment>
+<MvASSIGN NAME = "g.notes_data_dir" VALUE = "{ '/notes2027' }" />
+
+
+<MvCOMMENT>
+#
+#  front door password
+#
+#  g.main_password_hours GT 0:
+#      The page shows nothing until the front door password is entered.
+#      If no front door key file exists yet, the first visit asks you to choose
+#      a password and saves it as a PBKDF2-SHA256 hash. The password itself is
+#      never stored. After logging in, forms and links carry a signed token that
+#      stops working after this many hours without activity (each page load renews it).
+#  g.main_password_hours EQ 0:
+#      No front door password, and any existing key file is deleted.
+#      Forgot the front door password? Compile with 0, load the page once,
+#      then compile with your hours again and choose a new password.
+#
+#  The key file lives in a key folder inside the notes data directory, so
+#  everything the page stores stays in that one directory.
+#  These values are always assigned here, so the URL or a form post can never set them.
+#
+</MvCOMMENT>
+
+<MvASSIGN NAME = "g.main_password_hours" VALUE = "{ 12 }" />
+<MvASSIGN NAME = "g.frontdoor_dir" VALUE = "{ g.notes_data_dir $ '/key' }" />
+<MvASSIGN NAME = "g.frontdoor_file" VALUE = "{ g.frontdoor_dir $ '/frontdoor.key' }" />
+
+<MvASSIGN NAME = "g.frontdoor_key" VALUE = "" />
+<MvASSIGN NAME = "g.main_token" VALUE = "" />
+
+<MvIF EXPR = "{ g.main_password_hours LE 0 }">
+    <MvIF EXPR = "{ fexists(g.frontdoor_file) }">
+        <MvASSIGN NAME = "l.ok" VALUE = "{ fdelete(g.frontdoor_file) }" />
+    </MvIF>
+
+<MvELSEIF EXPR = "{ NOT fexists(g.frontdoor_file) }">
+    <MvComment> first visit: choose the front door password </MvComment>
+    <MvIF EXPR = "{ NOT len(g._note:new_main) }">
+        <MvASSIGN NAME = "l.ok" VALUE = "{ main_login_page('', 'setup') }" />
+        <MvEXIT>
+    </MvIF>
+    <MvIF EXPR = "{ len(g._note:new_main) LT 8 }">
+        <MvASSIGN NAME = "l.ok" VALUE = "{ main_login_page('Use at least 8 characters.', 'setup') }" />
+        <MvEXIT>
+    </MvIF>
+    <MvIF EXPR = "{ ('x' $ g._note:new_main) NE ('x' $ g._note:new_main2) }">
+        <MvASSIGN NAME = "l.ok" VALUE = "{ main_login_page('The two passwords do not match.', 'setup') }" />
+        <MvEXIT>
+    </MvIF>
+    <MvIF EXPR = "{ NOT frontdoor_save(g._note:new_main) }">
+        <MvASSIGN NAME = "l.ok" VALUE = "{ main_login_page('The front door key file could not be saved.', 'setup') }" />
+        <MvEXIT>
+    </MvIF>
+
+<MvELSE>
+    <MvIF EXPR = "{ NOT frontdoor_load() }">
+        <MvASSIGN NAME = "l.ok" VALUE = "{ main_login_page('The front door key file is damaged. Compile with g.main_password_hours set to 0, load the page once, then set it back to choose a new password.', 'error') }" />
+        <MvEXIT>
+    </MvIF>
+
+    <MvIF EXPR = "{ len(g._note:main) }">
+        <MvIF EXPR = "{ NOT frontdoor_check(g._note:main) }">
+            <MvASSIGN NAME = "l.ok" VALUE = "{ main_login_page('Wrong password.', 'login') }" />
+            <MvEXIT>
+        </MvIF>
+    <MvELSEIF EXPR = "{ NOT main_token_valid(g._note:token) }">
+        <MvIF EXPR = "{ len(g._note:token) }">
+            <MvASSIGN NAME = "l.ok" VALUE = "{ main_login_page('Your session expired. Enter the password again.', 'login') }" />
+        <MvELSE>
+            <MvASSIGN NAME = "l.ok" VALUE = "{ main_login_page('', 'login') }" />
+        </MvIF>
+        <MvEXIT>
+    </MvIF>
+</MvIF>
+
+<MvIF EXPR = "{ g.main_password_hours GT 0 }">
+    <MvASSIGN NAME = "g.main_token" VALUE = "{ main_token_make() }" />
+</MvIF>
+
+
+<MvCOMMENT>
+#
+#  environment and actions
+#
+</MvCOMMENT>
+
+<MvIF EXPR = "{ NOT fexists(g.notes_data_dir) }">
+    <MvASSIGN NAME = "l.ok" VALUE = "{ fmkdir(g.notes_data_dir) }" />
+</MvIF>
+
+<MvIF EXPR = "{ g._note:action EQ 'save' }">
+    <MvASSIGN NAME = "l.ok" VALUE = "{ save() }" />
+</MvIF>
+
+<MvASSIGN NAME = "l.numfiles" VALUE = "{ dir(g.notes_data_dir,'data',l.files) }" />
+
+
+<MvCOMMENT>
+#
+#  Output
+#
+</MvCOMMENT>
+
+<MIVA STANDARDOUTPUTLEVEL = "compresswhitespace,text,html">
+    
+<!doctype html>
+<html lang="en">
+  <head>
+    <!-- Required meta tags -->
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <!-- Bootstrap CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX" crossorigin="anonymous">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.2/font/bootstrap-icons.min.css" rel="stylesheet" integrity="sha384-nWN3KqaaVcbEsCjLSV+2jMjh62Iny/+mN3srM8TZeM8N6aj7eDl5wwYggjAJ4/sJ" crossorigin="anonymous">
+
+    <!-- CodeMirror 5 -->
+    <link href="https://cdn.jsdelivr.net/npm/codemirror@5.65.21/lib/codemirror.css" rel="stylesheet" integrity="sha384-bsaAhvdduZPAwUb7RRLRvDgtEtOsggrgjkr/EjPO1i/vdoi+DmdLaG79UOt6M5hD" crossorigin="anonymous">
+    <link href="https://cdn.jsdelivr.net/npm/codemirror@5.65.21/theme/material-darker.css" rel="stylesheet" integrity="sha384-8Q4oVdkXS0g8qSdedXknw9E+LAgELnjtGG0XlqLny8xVH61TblZLEd1gc0ka8xQs" crossorigin="anonymous">
+
+    <style>
+        .CodeMirror {
+            border: 1px solid var(--bs-border-color);
+            border-radius: var(--bs-border-radius);
+            font-size: 0.95rem;
+        }
+        .CodeMirror-focused {
+            border-color: #86b7fe;
+            box-shadow: 0 0 0 0.25rem rgba(13, 110, 253, 0.25);
+        }
+    </style>
+
+    <title>Scots Notes</title>
+  </head>
+
+  <body class="bg-dark text-light">
+
+    <div class="container">
+    <div class="row">
+
+<MvCOMMENT>
+#
+#  sidebar
+#
+</MvCOMMENT>
+
+    <div class="col-sm-3 border-end border-primary">
+        <h4 class="mt-3">Notes List</h4>
+        <section>
+        <MvFOREACH ITERATOR = "l.file" INDEX = "l.filepos" ARRAY = "l.files">
+            <MvComment> only note files are listed, so the key folder and anything else stays out of the sidebar </MvComment>
+            <MvIF EXPR = "{ NOT ('.b64' EIN l.file EQ len(l.file)) AND NOT ('.txt' EIN l.file EQ len(l.file)) }">
+                <MvFOREACHCONTINUE />
+            </MvIF>
+            <MvIF EXPR = "{ '.b64' IN l.file }">
+                <a href="{ s.documenturl $ '_note:action=openb64&_note:extension=b64&_note:title=' $ slugify(glosub(l.file,'.b64','')) $ '&_note:token=' $ g.main_token }" class="text-decoration-none text-light"><MvEVAL EXPR = "{ l.file }"></a>
+            <MvELSE>
+                <a href="{ s.documenturl $ '_note:action=opentxt&_note:extension=txt&_note:title=' $ slugify(glosub(l.file,'.txt','')) $ '&_note:token=' $ g.main_token }" class="text-decoration-none text-light"><MvEVAL EXPR = "{ l.file }"></a>
+            </MvIF>
+            <br>
+        </MvFOREACH>
+        </section>
+    </div>
+
+<MvCOMMENT>
+#
+#  content
+#
+</MvCOMMENT>
+
+    <div class="col-sm-9">
+        <div class="row">
+            <div class="col">
+                <h1 class="h4 mt-3">
+                    <a href="{ s.documenturl $ '_note:token=' $ g.main_token }" class="link-warning"><i class="bi bi-house-door" aria-hidden="true"></i><span class="visually-hidden">Notes home</span></a> 
+                    Notes 
+                    <button type="button" class="btn btn-link link-light p-0 align-baseline fs-5" data-bs-toggle="modal" data-bs-target="#takenoteModal" aria-label="Add note"><i class="bi bi-plus-circle" aria-hidden="true"></i></button>
+                </h1>
+            </div>
+        </div>
+
+        <MvIF EXPR = "{ g._note:message }">
+            <div class="alert alert-danger"><MvEVAL EXPR = "{ encodeentities(g._note:message) }"></div>
+        </MvIF>
+
+        <MvIF EXPR = "{ g._note:action EQ 'opentxt' }">
+            <MvASSIGN NAME = "l.ok" VALUE = "{ opentxt(l.content) }" />
+        <MvELSEIF EXPR = "{ g._note:action EQ 'openb64' }">
+            <MvASSIGN NAME = "l.ok" VALUE = "{ openb64() }" />
+        <MvELSEIF EXPR = "{ g._note:action EQ 'openb64_2' }">
+            <MvASSIGN NAME = "l.ok" VALUE = "{ openb64_2(l.content) }" />
+        </MvIF>
+
+        <MvIF EXPR = "{ g._note:action EQ 'opentxt' OR
+                        g._note:action EQ 'save' OR
+                        (g._note:action EQ 'openb64_2' AND l.content) }">
+
+            <form method="post" class="bg-dark" action="{ s.documenturl }">
+            <input type="hidden" name="_note:action" value="save">
+            <input type="hidden" name="_note:token" value="{ g.main_token }">
+            <input type="hidden" name="_note:extension" value="{ g._note:extension }">
+            
+            <div class="row mb-3">
+                <div class="col-sm-4">
+                    <label class="form-label" for="edit_note_title">Note Filename (No Extension)</label>
+                    <input type="text" class="form-control" id="edit_note_title" name="_note:title" value="{ g._note:title }" required>
+                </div>
+
+                <div class="col-sm-6">
+                    <label class="form-label" for="edit_note_key">Note Key <i class="bi bi-question-circle text-warning" aria-hidden="true" data-bs-toggle="tooltip" title="Any length. A long passphrase is best. If you forget this there is no getting your note back."></i></label>
+                    <input type="password" class="form-control" id="edit_note_key" name="_note:key" value="{ g._note:key }" autocomplete="off" aria-describedby="edit_note_key_help">
+                    <span id="edit_note_key_help" class="visually-hidden">Any length. A long passphrase is best. If you forget this there is no getting your note back.</span>
+                </div>
+
+                <div class="col-sm-2 pt-4">
+                    <button type="submit" class="btn btn-outline-light mt-2">Save changes</button>
+                </div>
+            </div>
+
+            <MvIF EXPR = "{ g._note:action EQ 'save' }">
+                <textarea rows="30" name="_note:source" class="form-control" aria-label="Note content" data-codemirror="80vh"><MvEVAL EXPR = "{ encodeentities(g._note:source) }"></textarea>
+            <MvELSE>
+                <textarea rows="30" name="_note:source" class="form-control" aria-label="Note content" data-codemirror="80vh"><MvEVAL EXPR = "{ encodeentities(l.content) }"></textarea>
+            </MvIF>
+
+            <div class="text-end form-text small text-secondary">
+                Leave body of note blank to delete note upon save.
+            </div>
+            
+            </form>
+        </MvIF>
+    </div>
+
+    </div>
+    </div>
+
+<MvCOMMENT>
+#
+#  MODAL NOTE FORM
+#
+</MvCOMMENT>
+
+    <div class="modal fade" id="takenoteModal" tabindex="-1" aria-labelledby="takenoteModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+    <div class="modal-content text-light">
+        <form method="post" class="bg-dark" action="{ s.documenturl }">
+        <input type="hidden" name="_note:action" value="save">
+            <input type="hidden" name="_note:token" value="{ g.main_token }">
+
+        <div class="modal-header">
+            <h5 class="modal-title" id="takenoteModalLabel">Add Note</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+
+        <div class="modal-body">
+            <div class="row">
+            <div class="col-sm-6">
+            <label class="form-label" for="new_note_title">Note Filename (No Extension)</label>
+            <input type="text" class="form-control" id="new_note_title" name="_note:title" value="" required>
+            </div>
+            <div class="col-sm-6">
+            <label class="form-label" for="new_note_key">Note Key</label>
+            <input type="password" class="form-control" id="new_note_key" name="_note:key" autocomplete="new-password">
+            <p class="form-text text-secondary small">Leave blank for a plain text note. If you forget this there is no getting your note back.</p>
+            </div>
+            </div>
+
+            <label class="form-label" for="new_note_source">Note Content</label>
+            <textarea rows="15" id="new_note_source" name="_note:source" class="form-control" aria-label="Note content" data-codemirror="50vh"></textarea>
+        </div>
+
+        <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button>
+            <button type="submit" class="btn btn-outline-primary">Save changes</button>
+        </div>
+
+        </form>
+    </div>
+    </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js" integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu" crossorigin="anonymous"></script>
+
+    <script>
+        const tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]')
+        const tooltipList = [...tooltipTriggerList].map(tooltipTriggerEl => new bootstrap.Tooltip(tooltipTriggerEl))
+    </script>
+
+    <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.21/lib/codemirror.js" integrity="sha384-YbR2n4zUtdAz2YuqQsJFpjrgTl5SPEm0NG+y8/y3R63tAWTA3O7TOyIWyYYcqUqU" crossorigin="anonymous"></script>
+
+    <script>
+    /*
+        CodeMirror on any textarea with data-codemirror="<height>", for example data-codemirror="80vh".
+        CodeMirror copies its content back into the textarea when the form submits.
+        Editors inside a modal are refreshed when the modal opens, since CodeMirror
+        cannot measure itself while hidden.
+    */
+    document.querySelectorAll('textarea[data-codemirror]').forEach(function (textarea) {
+        var editor = CodeMirror.fromTextArea(textarea, {
+            theme: 'material-darker',
+            lineWrapping: true,
+            lineNumbers: true,
+            inputStyle: 'contenteditable',
+            screenReaderLabel: textarea.getAttribute('aria-label') || 'Note content'
+        });
+        editor.setSize(null, textarea.dataset.codemirror || '80vh');
+        textarea.codemirrorEditor = editor;
+    });
+
+    document.addEventListener('shown.bs.modal', function (event) {
+        event.target.querySelectorAll('textarea[data-codemirror]').forEach(function (textarea) {
+            if (textarea.codemirrorEditor) {
+                textarea.codemirrorEditor.refresh();
+            }
+        });
+    });
+    </script>
+  </body>
+</html>
+
+<mvexit />
+
+<MvCOMMENT>
+#
+#  SAVE AND READ FUNCS
+#
+</MvCOMMENT>
+
+<MvFUNCTION NAME = "save" PARAMETERS = "" STANDARDOUTPUTLEVEL="">
+    <MvIF EXPR = "{ NOT g._note:extension }">
+        <MvIF EXPR = "{ g._note:key }">
+            <MvASSIGN NAME = "g._note:extension" VALUE = "{ 'b64' }" />
+        <MvELSE>
+            <MvASSIGN NAME = "g._note:extension" VALUE = "{ 'txt' }" />
+        </MvIF>
+    </MvIF>
+
+    <MvASSIGN NAME = "l.filename" VALUE = "{ g.notes_data_dir $ '/' $ slugify(g._note:title) $ '.' $ g._note:extension }" />
+
+    <MvIF EXPR = "{ fexists(l.filename) AND len(trim(g._note:source)) LE 0 }">
+        <MvASSIGN NAME = "l.ok" VALUE = "{ fdelete(l.filename) }" />
+        <MvASSIGN NAME = "g._note" VALUE = "{ '' }" />
+        <MvFUNCRETURN VALUE = "{ 1 }" />
+    </MvIF>
+
+    <MvIF EXPR = "{ g._note:extension EQ 'b64' }">
+        <MvIF EXPR = "{ len(g._note:key) EQ 0 }">
+            <MvASSIGN NAME = "g._note:message" VALUE = "{ 'A key is required for an encrypted note. Nothing was saved.' }" />
+            <MvFUNCRETURN VALUE = "{ 0 }" />
+        </MvIF>
+
+        <MvIF EXPR = "{ NOT note_encrypt(g._note:key, g._note:source, l.stored) }">
+            <MvASSIGN NAME = "g._note:message" VALUE = "{ 'Encryption failed (' $ crypto_last_error() $ '). Nothing was saved.' }" />
+            <MvFUNCRETURN VALUE = "{ 0 }" />
+        </MvIF>
+    <MvELSE>
+        <MvASSIGN NAME = "l.stored" VALUE = "{ g._note:source }" />
+    </MvIF>
+
+    <MvIF EXPR = "{ fexists(l.filename) }">
+        <MvASSIGN NAME = "l.ok" VALUE = "{ fdelete(l.filename) }" />
+    </MvIF>
+    <MvASSIGN NAME = "l.ok" VALUE = "{ file_create(l.filename,'data',l.stored) }" />
+    <MvFUNCRETURN VALUE = "{ 1 }" />
+</MvFUNCTION>
+
+<MvFUNCTION NAME = "opentxt" PARAMETERS = "content var" STANDARDOUTPUTLEVEL="">
+    <MvASSIGN NAME = "l.filename" VALUE = "{ g.notes_data_dir $ '/' $ slugify(g._note:title) $ '.' $ g._note:extension }" />
+
+    <MvIF EXPR = "{ fexists(l.filename) }">
+        <MvASSIGN NAME = "l.ok" VALUE = "{ file_read(l.filename,'data',l.content) }" />
+    </MvIF>
+</MvFUNCTION>
+
+<MvFUNCTION NAME = "openb64" PARAMETERS = "" STANDARDOUTPUTLEVEL="">
+    <MIVA STANDARDOUTPUTLEVEL = "compresswhitespace,text,html">
+
+    <form method="post" action="{ s.documenturl }">
+        <input type="hidden" name="_note:action" value="openb64_2">
+        <input type="hidden" name="_note:token" value="{ g.main_token }">
+        <input type="hidden" name="_note:title" value="{ slugify(g._note:title) }">
+        <input type="hidden" name="_note:extension" value="b64">
+
+        <div class="row">
+        <div class="col-sm-6">
+                        <label class="form-label" for="open_note_key">Enter Note Key</label>
+
+            <div class="input-group">
+                <input type="password" class="form-control" id="open_note_key" name="_note:key" autocomplete="off" autofocus>
+                <button type="submit" class="btn btn-outline-light">Submit</button>
+            </div>            
+        </div>
+
+        </div>
+    </form>
+</MvFUNCTION>
+
+<MvFUNCTION NAME = "openb64_2" PARAMETERS = "content var" STANDARDOUTPUTLEVEL="">
+    <MvASSIGN NAME = "l.content" VALUE = "" />
+    <MvASSIGN NAME = "g._note:title" VALUE = "{ slugify(g._note:title) }" />
+    <MvASSIGN NAME = "g._note:extension" VALUE = "{ 'b64' }" />
+    <MvASSIGN NAME = "l.filename" VALUE = "{ g.notes_data_dir $ '/' $ g._note:title $ '.b64' }" />
+
+    <MIVA STANDARDOUTPUTLEVEL = "compresswhitespace,text,html">
+
+    <MvIF EXPR = "{ NOT fexists(l.filename) }">
+        <div class="alert alert-danger">That note does not exist.</div>
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvASSIGN NAME = "l.ok" VALUE = "{ file_read(l.filename,'data',l.stored) }" />
+    <MvASSIGN NAME = "l.status" VALUE = "{ note_decrypt(g._note:key, l.stored, l.plain) }" />
+
+    <MvIF EXPR = "{ l.status EQ -1 }">
+        <div class="alert alert-danger">This note is not in the current encryption format (old Blowfish note or damaged file).</div>
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    <MvELSEIF EXPR = "{ l.status EQ 0 }">
+        <MvASSIGN NAME = "g._note:key" VALUE = "" />
+        <div class="alert alert-danger">Wrong key, or the note file has been changed.</div>
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvComment> a note that decrypts to nothing still needs to show the edit form </MvComment>
+    <MvIF EXPR = "{ len(l.plain) EQ 0 }">
+        <MvASSIGN NAME = "l.content" VALUE = "{ ' ' }" />
+    <MvELSE>
+        <MvASSIGN NAME = "l.content" VALUE = "{ l.plain }" />
+    </MvIF>
+    <MvFUNCRETURN VALUE = "{ 1 }" />
+</MvFUNCTION>
+
+<MvCOMMENT>
+#
+#  ENCRYPTION FUNCS
+#
+#  note_encrypt( passphrase, plaintext, result var )  returns 1 ok, 0 failed
+#  note_decrypt( passphrase, stored, plaintext var )  returns 1 ok, 0 wrong key or tampered, -1 bad format
+#
+#  Cipher:     aes-256-cbc, new random 16 byte IV on every save
+#  Key:        PBKDF2-SHA256( passphrase, random 16 byte salt, iterations ) gives 64 bytes,
+#              bytes 1-32 are the AES key, bytes 33-64 are the HMAC key
+#  Integrity:  HMAC-SHA256 over the version, iterations, salt, IV and ciphertext,
+#              checked before anything is decrypted
+#  Iterations are stored in each note, so raising note_iterations() later
+#  does not break notes saved with the old value.
+#
+</MvCOMMENT>
+
+<MvFUNCTION NAME = "note_iterations" PARAMETERS = "" STANDARDOUTPUTLEVEL = "">
+    <MvFUNCRETURN VALUE = "{ 300000 }" />
+</MvFUNCTION>
+
+<MvFUNCTION NAME = "note_derive_keys" PARAMETERS = "passphrase, salt, iterations, enc_key var, mac_key var" STANDARDOUTPUTLEVEL = "">
+    <MvASSIGN NAME = "l.enc_key" VALUE = "" />
+    <MvASSIGN NAME = "l.mac_key" VALUE = "" />
+
+    <MvIF EXPR = "{ NOT crypto_pbkdf2('sha256', l.passphrase, l.salt, l.iterations, 64, l.dk) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvASSIGN NAME = "l.enc_key" VALUE = "{ substring(l.dk, 1, 32) }" />
+    <MvASSIGN NAME = "l.mac_key" VALUE = "{ substring(l.dk, 33, 32) }" />
+    <MvFUNCRETURN VALUE = "{ 1 }" />
+</MvFUNCTION>
+
+<MvFUNCTION NAME = "note_encrypt" PARAMETERS = "passphrase, plaintext, result var" STANDARDOUTPUTLEVEL = "">
+    <MvASSIGN NAME = "l.result" VALUE = "" />
+
+    <MvIF EXPR = "{ len(l.passphrase) EQ 0 }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvASSIGN NAME = "l.iterations" VALUE = "{ note_iterations() }" />
+    <MvASSIGN NAME = "l.salt" VALUE = "{ crypto_rand_bytes(16) }" />
+    <MvASSIGN NAME = "l.iv" VALUE = "{ crypto_rand_bytes(crypto_cipher_iv_length('aes-256-cbc')) }" />
+
+    <MvIF EXPR = "{ NOT note_derive_keys(l.passphrase, l.salt, l.iterations, l.enc_key, l.mac_key) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvIF EXPR = "{ NOT crypto_evp_encrypt('aes-256-cbc', l.enc_key, l.iv, l.plaintext, l.ciphertext) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvASSIGN NAME = "l.signed" VALUE = "{ 'v1:' $ l.iterations $ ':' $ l.salt $ l.iv $ l.ciphertext }" />
+    <MvIF EXPR = "{ NOT crypto_hmac_sha256(l.signed, l.mac_key, 'hex', l.mac) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvASSIGN NAME = "l.result" VALUE = "{ 'v1:' $ l.iterations $
+                                           ':' $ crypto_base64_encode(l.salt) $
+                                           ':' $ crypto_base64_encode(l.iv) $
+                                           ':' $ crypto_base64_encode(l.ciphertext) $
+                                           ':' $ l.mac }" />
+    <MvFUNCRETURN VALUE = "{ 1 }" />
+</MvFUNCTION>
+
+<MvFUNCTION NAME = "note_decrypt" PARAMETERS = "passphrase, stored, plaintext var" STANDARDOUTPUTLEVEL = "">
+    <MvASSIGN NAME = "l.plaintext" VALUE = "" />
+    <MvASSIGN NAME = "l.stored" VALUE = "{ trim(l.stored) }" />
+
+    <MvIF EXPR = "{ gettoken(l.stored, ':', 1) NE 'v1' }">
+        <MvFUNCRETURN VALUE = "{ -1 }" />
+    </MvIF>
+
+    <MvASSIGN NAME = "l.iterations" VALUE = "{ gettoken(l.stored, ':', 2) }" />
+    <MvASSIGN NAME = "l.salt" VALUE = "{ crypto_base64_decode(gettoken(l.stored, ':', 3)) }" />
+    <MvASSIGN NAME = "l.iv" VALUE = "{ crypto_base64_decode(gettoken(l.stored, ':', 4)) }" />
+    <MvASSIGN NAME = "l.ciphertext" VALUE = "{ crypto_base64_decode(gettoken(l.stored, ':', 5)) }" />
+    <MvASSIGN NAME = "l.stored_mac" VALUE = "{ trim(gettoken(l.stored, ':', 6)) }" />
+
+    <MvComment> sanity limits so a damaged file cannot ask for zero or millions of iterations </MvComment>
+    <MvIF EXPR = "{ l.iterations LT 10000 OR l.iterations GT 5000000 OR
+                    len(l.salt) NE 16 OR len(l.iv) NE 16 OR
+                    len(l.ciphertext) EQ 0 OR len(l.stored_mac) NE 64 }">
+        <MvFUNCRETURN VALUE = "{ -1 }" />
+    </MvIF>
+
+    <MvIF EXPR = "{ NOT note_derive_keys(l.passphrase, l.salt, l.iterations, l.enc_key, l.mac_key) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvASSIGN NAME = "l.signed" VALUE = "{ 'v1:' $ l.iterations $ ':' $ l.salt $ l.iv $ l.ciphertext }" />
+    <MvIF EXPR = "{ NOT crypto_hmac_sha256(l.signed, l.mac_key, 'hex', l.mac) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvComment> the x prefix keeps EQ from ever treating an all-digit hex string as a number </MvComment>
+    <MvIF EXPR = "{ ('x' $ tolower(l.mac)) NE ('x' $ tolower(l.stored_mac)) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvIF EXPR = "{ NOT crypto_evp_decrypt('aes-256-cbc', l.enc_key, l.iv, l.ciphertext, l.plaintext) }">
+        <MvASSIGN NAME = "l.plaintext" VALUE = "" />
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvFUNCRETURN VALUE = "{ 1 }" />
+</MvFUNCTION>
+
+<MvCOMMENT>
+#
+#  FRONT DOOR FUNCS
+#
+#  Key file (one line):  v1:iterations:base64(salt):base64(hash)
+#      hash = PBKDF2-SHA256( password, random 16 byte salt, iterations, 32 bytes )
+#  Token:  time_t-hex(HMAC-SHA256(key = stored hash, data = notes:time_t))
+#  Tokens can only be made by a page that has checked the password (or has the
+#  key file), and a token older than g.main_password_hours is refused.
+#
+</MvCOMMENT>
+
+<MvFUNCTION NAME = "frontdoor_save" PARAMETERS = "password" STANDARDOUTPUTLEVEL = "">
+    <MvASSIGN NAME = "l.iterations" VALUE = "{ note_iterations() }" />
+    <MvASSIGN NAME = "l.salt" VALUE = "{ crypto_rand_bytes(16) }" />
+
+    <MvIF EXPR = "{ NOT crypto_pbkdf2('sha256', l.password, l.salt, l.iterations, 32, l.hash) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvIF EXPR = "{ NOT fexists(g.notes_data_dir) }">
+        <MvASSIGN NAME = "l.ok" VALUE = "{ fmkdir(g.notes_data_dir) }" />
+    </MvIF>
+    <MvIF EXPR = "{ NOT fexists(g.frontdoor_dir) }">
+        <MvASSIGN NAME = "l.ok" VALUE = "{ fmkdir(g.frontdoor_dir) }" />
+    </MvIF>
+
+    <MvASSIGN NAME = "l.stored" VALUE = "{ 'v1:' $ l.iterations $ ':' $ crypto_base64_encode(l.salt) $ ':' $ crypto_base64_encode(l.hash) }" />
+    <MvIF EXPR = "{ NOT file_create(g.frontdoor_file, 'data', l.stored) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvASSIGN NAME = "g.frontdoor_salt" VALUE = "{ l.salt }" />
+    <MvASSIGN NAME = "g.frontdoor_iterations" VALUE = "{ l.iterations }" />
+    <MvASSIGN NAME = "g.frontdoor_key" VALUE = "{ l.hash }" />
+    <MvFUNCRETURN VALUE = "{ 1 }" />
+</MvFUNCTION>
+
+<MvFUNCTION NAME = "frontdoor_load" PARAMETERS = "" STANDARDOUTPUTLEVEL = "">
+    <MvASSIGN NAME = "g.frontdoor_key" VALUE = "" />
+
+    <MvIF EXPR = "{ NOT file_read(g.frontdoor_file, 'data', l.stored) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+    <MvASSIGN NAME = "l.stored" VALUE = "{ trim(l.stored) }" />
+
+    <MvIF EXPR = "{ gettoken(l.stored, ':', 1) NE 'v1' }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvASSIGN NAME = "l.iterations" VALUE = "{ gettoken(l.stored, ':', 2) }" />
+    <MvASSIGN NAME = "l.salt" VALUE = "{ crypto_base64_decode(gettoken(l.stored, ':', 3)) }" />
+    <MvASSIGN NAME = "l.hash" VALUE = "{ crypto_base64_decode(gettoken(l.stored, ':', 4)) }" />
+
+    <MvIF EXPR = "{ NOT isdigit(l.iterations) OR l.iterations LT 10000 OR l.iterations GT 5000000 OR
+                    len(l.salt) NE 16 OR len(l.hash) NE 32 }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvASSIGN NAME = "g.frontdoor_salt" VALUE = "{ l.salt }" />
+    <MvASSIGN NAME = "g.frontdoor_iterations" VALUE = "{ l.iterations }" />
+    <MvASSIGN NAME = "g.frontdoor_key" VALUE = "{ l.hash }" />
+    <MvFUNCRETURN VALUE = "{ 1 }" />
+</MvFUNCTION>
+
+<MvFUNCTION NAME = "frontdoor_check" PARAMETERS = "password" STANDARDOUTPUTLEVEL = "">
+    <MvIF EXPR = "{ NOT crypto_pbkdf2('sha256', l.password, g.frontdoor_salt, g.frontdoor_iterations, 32, l.hash) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvComment> compare as base64 text so raw binary never goes through EQ </MvComment>
+    <MvIF EXPR = "{ ('x' $ crypto_base64_encode(l.hash)) NE ('x' $ crypto_base64_encode(g.frontdoor_key)) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+    <MvFUNCRETURN VALUE = "{ 1 }" />
+</MvFUNCTION>
+
+<MvFUNCTION NAME = "main_token_make" PARAMETERS = "" STANDARDOUTPUTLEVEL = "">
+    <MvIF EXPR = "{ len(g.frontdoor_key) NE 32 }">
+        <MvFUNCRETURN VALUE = "" />
+    </MvIF>
+
+    <MvASSIGN NAME = "l.issued" VALUE = "{ s.time_t }" />
+    <MvASSIGN NAME = "l.data" VALUE = "{ 'notes:' $ l.issued }" />
+    <MvIF EXPR = "{ NOT crypto_hmac_sha256(l.data, g.frontdoor_key, 'hex', l.mac) }">
+        <MvFUNCRETURN VALUE = "" />
+    </MvIF>
+    <MvFUNCRETURN VALUE = "{ l.issued $ '-' $ l.mac }" />
+</MvFUNCTION>
+
+<MvFUNCTION NAME = "main_token_valid" PARAMETERS = "token" STANDARDOUTPUTLEVEL = "">
+    <MvIF EXPR = "{ len(g.frontdoor_key) NE 32 }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvASSIGN NAME = "l.issued" VALUE = "{ gettoken(l.token, '-', 1) }" />
+    <MvASSIGN NAME = "l.token_mac" VALUE = "{ gettoken(l.token, '-', 2) }" />
+
+    <MvIF EXPR = "{ len(l.issued) EQ 0 OR NOT isdigit(l.issued) OR len(l.token_mac) NE 64 }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvComment> refuse tokens from the future (60 seconds of clock slack) or older than the limit </MvComment>
+    <MvIF EXPR = "{ l.issued GT (s.time_t + 60) OR (s.time_t - l.issued) GT (g.main_password_hours * 3600) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvASSIGN NAME = "l.data" VALUE = "{ 'notes:' $ l.issued }" />
+    <MvIF EXPR = "{ NOT crypto_hmac_sha256(l.data, g.frontdoor_key, 'hex', l.mac) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvIF EXPR = "{ ('x' $ tolower(l.mac)) NE ('x' $ tolower(l.token_mac)) }">
+        <MvFUNCRETURN VALUE = "{ 0 }" />
+    </MvIF>
+
+    <MvFUNCRETURN VALUE = "{ 1 }" />
+</MvFUNCTION>
+
+<MvFUNCTION NAME = "main_login_page" PARAMETERS = "message, mode" STANDARDOUTPUTLEVEL = "">
+    <MIVA STANDARDOUTPUTLEVEL = "compresswhitespace,text,html">
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX" crossorigin="anonymous">
+    <title>Scots Notes</title>
+  </head>
+  <body class="bg-dark text-light">
+    <main class="container py-5">
+    <div class="row justify-content-center">
+    <div class="col-sm-8 col-md-6 col-lg-4">
+        <h1 class="h4 mb-3">Scots Notes</h1>
+        <MvIF EXPR = "{ l.message }">
+            <div class="alert alert-danger" role="alert"><MvEVAL EXPR = "{ encodeentities(l.message) }"></div>
+        </MvIF>
+
+        <MvIF EXPR = "{ l.mode EQ 'setup' }">
+            <p class="text-secondary">Choose a front door password. You will need it every time you open the notes page in a new window.</p>
+            <form method="post" action="{ s.documenturl }">
+                <div class="mb-3">
+                    <label class="form-label" for="new_main_password">Front door password</label>
+                    <input type="password" class="form-control" id="new_main_password" name="_note:new_main" autocomplete="new-password" minlength="8" autofocus required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="new_main_password2">Type it again</label>
+                    <input type="password" class="form-control" id="new_main_password2" name="_note:new_main2" autocomplete="new-password" minlength="8" required>
+                </div>
+                <button type="submit" class="btn btn-outline-light">Save password</button>
+            </form>
+        <MvELSEIF EXPR = "{ l.mode EQ 'login' }">
+            <form method="post" action="{ s.documenturl }">
+                <label class="form-label" for="main_password">Front door password</label>
+                <div class="input-group">
+                    <input type="password" class="form-control" id="main_password" name="_note:main" autocomplete="current-password" autofocus required>
+                    <button type="submit" class="btn btn-outline-light">Open</button>
+                </div>
+            </form>
+        </MvIF>
+    </div>
+    </div>
+    </main>
+  </body>
+</html>
+</MvFUNCTION>
