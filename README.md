@@ -1,6 +1,6 @@
 # Scot's Notes
 
-A small, self-hosted secure notes tool for personal use, written in Miva Script for Miva Empresa. Keep passwords and other private notes on your own server, encrypted with a key only you know. One file, no database, no outside services.
+A small, self-hosted secure notes tool for personal use, written in Miva Script, for any site running Miva Empresa. Keep passwords and other private notes on your own server, encrypted with a key only you know. One file, no database, no outside services.
 
 The full source is here so you can read it, compile it yourself and see exactly what it does.
 
